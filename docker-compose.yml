@@ -1,0 +1,115 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:latest
+    container_name: postgres_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 123
+      POSTGRES_DB: gozon
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/docker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gozon"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: soldevelo/kafka
+    container_name: kafka
+    user: root
+    ports:
+      - "9094:9094"
+    environment:
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+
+      KAFKA_CFG_NODE_ID: 1
+      BITNAMI_DEBUG: yes
+
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    volumes:
+      - kafka_data:/bitnami/kafka
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  # --- Сервисы ---
+  api_gateway:
+    build:
+      context: .
+      dockerfile: api_gateway/Dockerfile
+    container_name: api_gateway
+    ports:
+      - "5000:5000"
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      DB_USER: postgres
+      DB_PASSWORD: 123
+      DB_HOST: postgres
+      DB_NAME: gozon
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ORDER_SERVICE_URL: http://order_service:5001
+      PAYMENT_SERVICE_URL: http://payment_service:5002
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  order_service:
+    build:
+      context: .
+      dockerfile: order_service/Dockerfile
+    container_name: order_service
+    ports:
+      - "5001:5001"
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      DB_USER: postgres
+      DB_PASSWORD: 123
+      DB_HOST: postgres
+      DB_NAME: gozon
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  payment_service:
+    build:
+      context: .
+      dockerfile: payment_service/Dockerfile
+    container_name: payment_service
+    ports:
+      - "5002:5002"
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      DB_USER: postgres
+      DB_PASSWORD: 123
+      DB_HOST: postgres
+      DB_NAME: gozon
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+volumes:
+  postgres_data:
+  kafka_data:
